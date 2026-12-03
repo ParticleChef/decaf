@@ -24,42 +24,14 @@ def update(events, collections):
 	return out
 
 ###
-# Helpers for weight up/down variations and JER smearing. Copied from
-# processors/topstudy_unc.py (keep the two in sync). Evaluated here instead of
-# in utils/corrections.py so the shared corrections.coffea stays unchanged.
+# Helpers for weight up/down variations (PS, scale, PDF). PU, muon SF and JER
+# variations come from the corrections file (utils/dev_corr.py ->
+# data/dev_corr.coffea), which opens the JSON files once per worker.
 ###
-_PU_KEYS = {
-	'2022pre' : 'Collisions2022_355100_357900_eraBCD_GoldenJson',
-	'2022post': 'Collisions2022_359022_362760_eraEFG_GoldenJson',
-	'2023pre' : 'Collisions2023_366403_369802_eraBC_GoldenJson',
-	'2023post': 'Collisions2023_369803_370790_eraD_GoldenJson',
-}
-_CSET_CACHE = {}
-def _cset(path):
-	if path not in _CSET_CACHE:
-		_CSET_CACHE[path] = correctionlib.CorrectionSet.from_file(path)
-	return _CSET_CACHE[path]
-
 def finite_or(x, fallback):
 	"""numpy float64 copy of x with non-finite entries replaced by fallback."""
 	x = np.asarray(x, dtype=np.float64)
 	return np.where(np.isfinite(x), x, fallback)
-
-def get_pu_weight_var(year, trueint, var):
-	"""Pileup weight, var in {'nominal','up','down'} (absolute)."""
-	trueint = np.asarray(ak.to_numpy(trueint), dtype=np.float64)
-	return _cset('data/PUweight/'+year+'/puWeights.json.gz')[_PU_KEYS[year]].evaluate(trueint, var)
-
-def get_mu_sf_var(year, key, eta, pt, var):
-	"""Muon POG SF (muon_Z.json.gz) for jagged eta/pt, var in
-	{'nominal','systup','systdown'}; same clamping as utils/corrections.py."""
-	eta = ak.where(eta > 2.399, ak.full_like(eta, 2.399), eta)
-	pt  = ak.where(pt < 15., ak.full_like(pt, 15.), pt)
-	counts = ak.num(eta)
-	flateta = np.asarray(ak.to_numpy(ak.flatten(eta)), dtype=np.float64)
-	flatpt  = np.asarray(ak.to_numpy(ak.flatten(pt)), dtype=np.float64)
-	w = _cset('data/MuonSF/'+year+'/muon_Z.json.gz')[key].evaluate(flateta, flatpt, var)
-	return ak.unflatten(w, counts)
 
 def nano_weight_table(events, name, width):
 	"""(n_entries, table) for a jagged nanoAOD weight vector (PSWeight,
@@ -138,55 +110,6 @@ def get_pdf_weights(events):
 			as_up[sel] = np.max(a, axis=1)
 			as_dn[sel] = np.min(a, axis=1)
 	return (pdf_up, pdf_dn), (as_up, as_dn)
-
-###
-# JER smearing (MC). Evaluated here like the helpers above; the resolution and
-# scale factor come from the same jet_jerc / fatJet_jerc JSON files as the JEC
-# (AK15 uses the AK8PFPuppi keys, as the JEC does).
-###
-_JER_TAG = {
-	'2022pre' : 'Summer22_22Sep2023_JRV1',
-	'2022post': 'Summer22EE_22Sep2023_JRV1',
-	'2023pre' : 'Summer23Prompt23_RunCv1234_JRV1',	# full 2023 C era (also RunCv123, RunCv4 in the file)
-	'2023post': 'Summer23BPixPrompt23_RunD_JRV1',
-}
-# Upper Rho edge of the PtResolution binning. Outside the binning (Rho or
-# |eta| > 5.191) the JSON returns a resolution of 1.0 (100%), so the inputs
-# are clamped into range before the lookup.
-_JER_RHO_MAX = {'2022pre': 60.35, '2022post': 60.71, '2023pre': 52.2, '2023post': 52.05}
-_JER_ETA_MAX = 5.191
-
-def jer_factor_flat(year, pt, eta, rho, genpt, gendr, var, fat, seed):
-	"""JER smearing factor for flat numpy arrays (one entry per jet), hybrid
-	method; var in {'nom','up','down'} selects the JER scale factor s.
-	  gen-matched (genpt > 0, dR < R/2, |pt-genpt| < 3*sigma*pt):
-	      1 + (s-1)*(pt-genpt)/pt
-	  otherwise: 1 + N(0,sigma)*sqrt(max(s^2-1, 0))
-	sigma = relative pt resolution; pt = JEC-corrected pt. The factor is
-	clipped at 0. The random numbers depend only on seed and the number of
-	jets, so 'nom', 'up' and 'down' use the same ones."""
-	fname, algo, cone = ('fatJet_jerc', 'AK8PFPuppi', 1.5) if fat else ('jet_jerc', 'AK4PFPuppi', 0.4)
-	cset = _cset('data/JetMETCorr/'+year+'/'+fname+'.json.gz')
-	pt, eta, rho, genpt, gendr = (np.asarray(x, dtype=np.float64) for x in (pt, eta, rho, genpt, gendr))
-	eta_c = np.clip(eta, -_JER_ETA_MAX + 1e-3, _JER_ETA_MAX - 1e-3)
-	rho_c = np.clip(rho, 0., _JER_RHO_MAX[year] - 1e-2)
-	sigma = cset[_JER_TAG[year]+'_MC_PtResolution_'+algo].evaluate(eta_c, pt, rho_c)
-	sf = cset[_JER_TAG[year]+'_MC_ScaleFactor_'+algo].evaluate(eta_c, pt, var)
-	safe_pt = np.where(pt > 0, pt, 1.)
-	matched = (genpt > 0) & (gendr < cone/2.) & (np.abs(pt - genpt) < 3.*sigma*pt)
-	gaus = np.random.default_rng(seed).standard_normal(len(pt))
-	scaling = 1. + (sf - 1.)*(pt - genpt)/safe_pt
-	stochastic = 1. + gaus*sigma*np.sqrt(np.maximum(sf*sf - 1., 0.))
-	factor = np.where(matched, scaling, stochastic)
-	return np.where(np.isfinite(factor), np.maximum(factor, 0.), 1.)
-
-def get_jer_factor(year, pt, eta, rho, genpt, gendr, var, fat, seed):
-	"""jer_factor_flat for jagged per-jet arrays (rho is per event)."""
-	counts = ak.num(pt)
-	rho, _ = ak.broadcast_arrays(rho, pt)
-	flat = lambda x: np.asarray(ak.to_numpy(ak.flatten(x)), dtype=np.float64)
-	factor = jer_factor_flat(year, flat(pt), flat(eta), flat(rho), flat(genpt), flat(gendr), var, fat, seed)
-	return ak.unflatten(factor, counts)
 
 class AnalysisProcessor(processor.ProcessorABC):
 
@@ -609,6 +532,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 
 		get_jec_correction = self._corrections['get_jec_correction']
 		get_fjec_correction = self._corrections['get_fjec_correction']
+		get_jer_factor = self._corrections['get_jer_factor']
 		
 		isLooseMuon	 = self._ids['isLooseMuon']	 
 		isTightMuon	 = self._ids['isTightMuon']	 
@@ -661,11 +585,11 @@ class AnalysisProcessor(processor.ProcessorABC):
 		)
 		# up/down of the muon ID and ISO SFs (absolute, POG 'systup'/'systdown')
 		if not isData:
-			for sfname, lkey, tkey in (('id_sf', 'NUM_LooseID_DEN_TrackerMuons', 'NUM_TightID_DEN_TrackerMuons'),
-			                           ('iso_sf', 'NUM_LoosePFIso_DEN_LooseID', 'NUM_TightPFIso_DEN_TightID')):
+			for sfname, lfun, tfun in (('id_sf', get_mu_loose_id_sf, get_mu_tight_id_sf),
+			                           ('iso_sf', get_mu_loose_iso_sf, get_mu_tight_iso_sf)):
 				for sfvar, pogvar in (('up', 'systup'), ('down', 'systdown')):
-					v = ak.where(mu.isloose, get_mu_sf_var(self._year, lkey, abs(mu.eta), mu.pt, pogvar), ak.ones_like(mu.pt))
-					v = ak.where(mu.istight, get_mu_sf_var(self._year, tkey, abs(mu.eta), mu.pt, pogvar), v)
+					v = ak.where(mu.isloose, lfun(self._year, abs(mu.eta), mu.pt, pogvar), ak.ones_like(mu.pt))
+					v = ak.where(mu.istight, tfun(self._year, abs(mu.eta), mu.pt, pogvar), v)
 					mu[sfname+'_'+sfvar] = v
 		mu['T'] = ak.zip(
 			{
@@ -1043,8 +967,8 @@ class AnalysisProcessor(processor.ProcessorABC):
 			# Calculate PU weight and systematic variations
 			###
 			pu = get_pu_weight(self._year, events.Pileup.nTrueInt)
-			pu_up = get_pu_weight_var(self._year, events.Pileup.nTrueInt, 'up')
-			pu_down = get_pu_weight_var(self._year, events.Pileup.nTrueInt, 'down')
+			pu_up = get_pu_weight(self._year, events.Pileup.nTrueInt, 'up')
+			pu_down = get_pu_weight(self._year, events.Pileup.nTrueInt, 'down')
 
 			###
 			# AK4 b-tagging weights
@@ -1547,7 +1471,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 
 if __name__ == '__main__':
 	# `python3 processors/dev_run3.py` puts processors/ (not analysis/) on
-	# sys.path; corrections_cached.coffea needs `utils.cset_cache` importable.
+	# sys.path; dev_corr.coffea needs `utils.cset_cache` importable.
 	import os, sys
 	_ANALYSIS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 	if _ANALYSIS_DIR not in sys.path:
@@ -1557,7 +1481,7 @@ if __name__ == '__main__':
 	parser.add_option('-y', '--year', help='year', dest='year')
 	parser.add_option('-m', '--metadata', help='metadata', dest='metadata')
 	parser.add_option('-n', '--name', help='name', dest='name')
-	parser.add_option('-c', '--corrections', help='corrections file (default data/corrections.coffea)', dest='corrections', default='data/corrections.coffea')
+	parser.add_option('-c', '--corrections', help='corrections file (default data/dev_corr.coffea, built by utils/dev_corr.py)', dest='corrections', default='data/dev_corr.coffea')
 	(options, args) = parser.parse_args()
 
 
