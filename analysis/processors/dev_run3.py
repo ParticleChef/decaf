@@ -25,8 +25,7 @@ def update(events, collections):
 
 ###
 # Helpers for weight up/down variations (PS, scale, PDF). PU, muon SF and JER
-# variations come from the corrections file (utils/dev_corr.py ->
-# data/dev_corr.coffea), which opens the JSON files once per worker.
+# variations come from the corrections file (utils/dev_corr.py -> data/dev_corr.coffea)
 ###
 def finite_or(x, fallback):
 	"""numpy float64 copy of x with non-finite entries replaced by fallback."""
@@ -113,7 +112,7 @@ def get_pdf_weights(events):
 
 class AnalysisProcessor(processor.ProcessorABC):
 
-	lumis = { 
+	lumis = {
 		#https://twiki.cern.ch/twiki/bin/viewauth/CMS/LumiRecommendationsRun3
 		'2022pre' : 7.99,
 		'2022post': 26.68,
@@ -127,20 +126,20 @@ class AnalysisProcessor(processor.ProcessorABC):
 		'2023pre' : LumiMask("data/lumiMask/Cert_Collisions2023_366442_370790_Golden.json"),
 		'2023post': LumiMask("data/lumiMask/Cert_Collisions2023_366442_370790_Golden.json"),
 	}
-	
+
 	met_filters = {
 	# https://twiki.cern.ch/twiki/bin/view/CMS/MissingETOptionalFiltersRun2#Run_3_2022_and_2023_data_and_MC
 		'2022pre': [
-				'goodVertices', 
-				'globalSuperTightHalo2016Filter', 
-				'EcalDeadCellTriggerPrimitiveFilter', 
-				'BadPFMuonFilter', 
+				'goodVertices',
+				'globalSuperTightHalo2016Filter',
+				'EcalDeadCellTriggerPrimitiveFilter',
+				'BadPFMuonFilter',
 				'BadPFMuonDzFilter',
 				'hfNoisyHitsFilter',
-				'eeBadScFilter', 
+				'eeBadScFilter',
 				]
 	}
-			
+
 	def __init__(self, year, xsec, corrections, ids, common):
 
 		self._year = year
@@ -175,12 +174,12 @@ class AnalysisProcessor(processor.ProcessorABC):
 			'gcr'  :('TT','WtoLNu-2Jets','DYto2L-2Jets','Zto2Nu-2Jets','GJ','ST','WW','ZZ','WZ','QCD','EGamma',
 					'sig'),
 		}
-		
+
 		self._TvsQCDwp = {
-			'2022pre': 0.33,
-			'2022post': 0.33,
-			'2023pre': 0.33,
-			'2023post': 0.33,
+			'2022pre':  0.60,
+			'2022post': 0.60,
+			'2023pre':  0.53,
+			'2023post': 0.53,
 		}
 		self._ResolvedTvsQCDwp = { # ResolvedTvsQCD > 0.973943293094635
 			'2022pre': 0.973943293094635,
@@ -189,7 +188,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 			'2023post': 0.973943293094635,
 		}
 
-		self._met_triggers = { ## Name is same 22/23 
+		self._met_triggers = { ## Name is same 22/23
 			'2022pre': [
 				'PFMETNoMu120_PFMHTNoMu120_IDTight_PFHT60',
 				'PFMETNoMu120_PFMHTNoMu120_IDTight'
@@ -454,7 +453,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		if isData:
 			# Nominal JEC are already applied in data
 			return self.process_shift(events, None)
-		
+
 		# MC: nominal pass (all histograms; 'template' for "nominal" + every
 		# weight variation) plus one pass per JES/JER shift ('template' only,
 		# systematic=<shift>, nominal weight). The shifts change jet kinematics,
@@ -462,7 +461,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		return processor.accumulate(
 			self.process_shift(events, shift) for shift in (None,) + tuple(self._jet_shifts)
 		)
-	
+
 
 
 	def process_shift(self, events, shift_name):
@@ -475,23 +474,35 @@ class AnalysisProcessor(processor.ProcessorABC):
 			for sample in samples:
 				if sample not in dataset: continue
 				selected_regions.append(region)
-		
+
 		isData = not hasattr(events, "genWeight")
 		# nominal JEC / nominal JER unless this pass is a JES or JER shift (MC only)
 		jes_var, jer_var = self._jet_shifts.get(shift_name, ('nominal', 'nom'))
 		doJER = (not isData) and (not self._skipJER)
-		# Seed for the stochastic JER smearing: fixed per chunk, so every pass
-		# (nominal, JES, JER) draws the same random numbers for the same jets.
+		# Seed for the stochastic JER smearing: fixed per chunk
+        # So every pass (nominal, JES, JER) draws the same random numbers for the same jets.
 		jer_seed = [int(events.run[0]), int(events.luminosityBlock[0]), int(events.event[0])] if len(events) > 0 else [0]
 		def jer_factor(jets, pt, var, fat):
 			"""JER factor for `jets` at JEC-corrected `pt`; 1 for data or _skipJER."""
 			if not doJER:
 				return ak.ones_like(pt)
-			gen = jets.matched_gen
-			genpt = ak.fill_none(gen.pt, 0.)
-			gendr = ak.fill_none(jets.delta_r(gen), 99.)
+			if fat:
+				# AK15PuppiJet has no genJetIdx branch
+                # match each AK15 jet to the closest GenJetAK15 in dR instead.
+                # The dR < R/2 cut is applied later in jer_factor_flat.
+				lv = lambda c: ak.zip({'pt': c.pt, 'eta': c.eta, 'phi': c.phi, 'mass': c.mass},
+									  with_name='PtEtaPhiMLorentzVector', behavior=vector.behavior)
+				pairs = ak.cartesian([lv(jets), lv(events.GenJetAK15)], nested=True)
+				dr = pairs['0'].delta_r(pairs['1'])
+				best = ak.argmin(dr, axis=2, keepdims=True)
+				genpt = ak.fill_none(ak.firsts(pairs['1'].pt[best], axis=2), 0.)
+				gendr = ak.fill_none(ak.firsts(dr[best], axis=2), 99.)
+			else:
+				gen = jets.matched_gen
+				genpt = ak.fill_none(gen.pt, 0.)
+				gendr = ak.fill_none(jets.delta_r(gen), 99.)
 			return get_jer_factor(self._year, pt, jets.eta, rho_density, genpt, gendr, var, fat, jer_seed + [15 if fat else 4])
-		
+
 		################
 		## Initialize selection, weights and output histogram
 		################
@@ -499,7 +510,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		weights = Weights(len(events), storeIndividual=True)
 		output = self.make_output()
 
-		
+
 		if shift_name is None and not isData:
 			output['sumw'] = ak.sum(events.genWeight)
 
@@ -507,7 +518,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		#Getting corrections, ids from .coffea files
 		###
 
-		get_pu_weight			= self._corrections['get_pu_weight']	
+		get_pu_weight			= self._corrections['get_pu_weight']
 		get_mu_loose_id_sf	   = self._corrections['get_mu_loose_id_sf']
 		get_mu_tight_id_sf	   = self._corrections['get_mu_tight_id_sf']
 		get_mu_loose_iso_sf	  = self._corrections['get_mu_loose_iso_sf']
@@ -523,7 +534,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		get_ele_trig_weight	  = self._corrections['get_ele_trig_weight']
 		get_ele_trig_eff	  = self._corrections['get_ele_trig_eff']
 		get_pho_trig_weight	  = self._corrections['get_pho_trig_weight']
-		get_nlo_ewk_weight	   = self._corrections['get_nlo_ewk_weight']	
+		get_nlo_ewk_weight	   = self._corrections['get_nlo_ewk_weight']
 		#get_nnlo_nlo_weight	  = self._corrections['get_nnlo_nlo_weight'][self._year]
 		get_btag_weight	  = self._corrections['get_btag_weight']
 		get_ttag_weight	  = self._corrections['get_ttag_weight']
@@ -533,17 +544,17 @@ class AnalysisProcessor(processor.ProcessorABC):
 		get_jec_correction = self._corrections['get_jec_correction']
 		get_fjec_correction = self._corrections['get_fjec_correction']
 		get_jer_factor = self._corrections['get_jer_factor']
-		
-		isLooseMuon	 = self._ids['isLooseMuon']	 
-		isTightMuon	 = self._ids['isTightMuon']	 
-		isLooseElectron = self._ids['isLooseElectron'] 
-		isTightElectron = self._ids['isTightElectron'] 
-		isLoosePhoton   = self._ids['isLoosePhoton']   
-		isTightPhoton   = self._ids['isTightPhoton']   
-		isGoodAK4	   = self._ids['isGoodAK4']	   
-		isGoodAK15	= self._ids['isGoodAK15']	
-		isJetVeto	= self._ids['isJetVeto']	
-		
+
+		isLooseMuon	 = self._ids['isLooseMuon']
+		isTightMuon	 = self._ids['isTightMuon']
+		isLooseElectron = self._ids['isLooseElectron']
+		isTightElectron = self._ids['isTightElectron']
+		isLoosePhoton   = self._ids['isLoosePhoton']
+		isTightPhoton   = self._ids['isTightPhoton']
+		isGoodAK4	   = self._ids['isGoodAK4']
+		isGoodAK15	= self._ids['isGoodAK15']
+		isJetVeto	= self._ids['isJetVeto']
+
 		PNetUParTWPs = self._common['btagWPs']['PNetUParT'][self._year]
 
 
@@ -563,24 +574,24 @@ class AnalysisProcessor(processor.ProcessorABC):
 		mu = events.Muon
 		mu['isloose'] = isLooseMuon(mu,self._year)
 		mu['id_sf'] = ak.where(
-			mu.isloose, 
-			get_mu_loose_id_sf(self._year, abs(mu.eta), mu.pt), 
+			mu.isloose,
+			get_mu_loose_id_sf(self._year, abs(mu.eta), mu.pt),
 			ak.ones_like(mu.pt)
 		)
 		mu['iso_sf'] = ak.where(
-			mu.isloose, 
-			get_mu_loose_iso_sf(self._year, abs(mu.eta), mu.pt), 
+			mu.isloose,
+			get_mu_loose_iso_sf(self._year, abs(mu.eta), mu.pt),
 			ak.ones_like(mu.pt)
 		)
 		mu['istight'] = isTightMuon(mu,self._year)
 		mu['id_sf'] = ak.where(
-			mu.istight, 
-			get_mu_tight_id_sf(self._year, abs(mu.eta), mu.pt), 
+			mu.istight,
+			get_mu_tight_id_sf(self._year, abs(mu.eta), mu.pt),
 			mu.id_sf
 		)
 		mu['iso_sf'] = ak.where(
-			mu.istight, 
-			get_mu_tight_iso_sf(self._year, abs(mu.eta), mu.pt), 
+			mu.istight,
+			get_mu_tight_iso_sf(self._year, abs(mu.eta), mu.pt),
 			mu.iso_sf #ak.ones_like(mu.pt) #mu.iso_sf
 		)
 		# up/down of the muon ID and ISO SFs (absolute, POG 'systup'/'systdown')
@@ -604,16 +615,16 @@ class AnalysisProcessor(processor.ProcessorABC):
 		mu_ntot = ak.num(mu, axis=1)
 		mu_nloose = ak.num(mu_loose, axis=1)
 		mu_ntight = ak.num(mu_tight, axis=1)
-		
+
 		# define leading mu
 		leading_mu = ak.firsts(mu_tight)
-		
+
 		# define second mu for Z->mumu
 		second_mu = ak.pad_none(mu_tight, target=2)[:,1]
-		
+
 		#dimu = ak.cartesian({"mu1": leading_mu, "mu2": second_mu}, nested=True)
 		dimu = leading_mu + second_mu
-		
+
 		#dimu_mass = (dimu.mu1 + dimu.mu2).mass
 		dimu_mass = dimu.mass
 
@@ -622,8 +633,8 @@ class AnalysisProcessor(processor.ProcessorABC):
 		sf_20to75,  sf_20to75_up,  sf_20to75_down  = get_ele_reco_sf_20to75( self._year, abs(e.eta), e.pt, e.phi)
 		sf_Above75, sf_Above75_up, sf_Above75_down = get_ele_reco_sf_Above75(self._year, abs(e.eta), e.pt, e.phi)
 		e['reco_sf'] = ak.where(
-			e.pt < 20, 
-			sf_below20, 
+			e.pt < 20,
+			sf_below20,
 			ak.where(e.pt < 75, sf_20to75, sf_Above75)
 		)
 		sf_loose, sf_loose_up, sf_loose_down = get_ele_loose_id_sf(self._year, abs(e.eta), e.pt, e.phi)
@@ -632,24 +643,24 @@ class AnalysisProcessor(processor.ProcessorABC):
 		eleHlt_tight, eleHlt_tight_up, eleHlt_tight_down = get_ele_trig_weight(self._year, abs(e.eta), e.pt, "Tight")
 		e['isloose'] = isLooseElectron(e,self._year)
 		e['id_sf'] = ak.where(
-			e.isloose, 
-			sf_loose, 
+			e.isloose,
+			sf_loose,
 			ak.ones_like(e.pt)
 		)
 		e['hlt_sf'] = ak.where(
-			e.isloose, 
-			eleHlt_loose, 
+			e.isloose,
+			eleHlt_loose,
 			ak.ones_like(e.pt)
 		)
 		e['istight'] = isTightElectron(e,self._year)
 		e['id_sf'] = ak.where(
-			e.istight, 
-			sf_tight, 
+			e.istight,
+			sf_tight,
 			e.id_sf #ak.ones_like(e.pt)
 		)
 		e['hlt_sf'] = ak.where(
-			e.istight, 
-			eleHlt_tight, 
+			e.istight,
+			eleHlt_tight,
 			e.hlt_sf
 		)
 		# up/down of the electron RECO, ID and HLT SFs (absolute), same
@@ -694,10 +705,10 @@ class AnalysisProcessor(processor.ProcessorABC):
 
 		# define second ele for Z->eleele
 		second_e = ak.pad_none(e_tight, target=2)[:,1]
-		
+
 		#diele = ak.cartesian({"ele1": leading_ele, "ele2": second_ele}, nested=True)
 		diele = leading_e + second_e
-		
+
 		#diele_mass = (diele.ele1 + diele.ele2).mass
 		diele_mass = diele.mass
 
@@ -706,14 +717,14 @@ class AnalysisProcessor(processor.ProcessorABC):
 		pho_sf_tight, pho_sf_tight_up, pho_sf_tight_down = get_photon_id_sf(self._year, 'Tight', abs(pho.eta), pho.pt, pho.phi)
 		pho['isloose'] = isLoosePhoton(pho,self._year)
 		pho['id_sf'] = ak.where(
-			pho.isloose, 
-			pho_sf_loose, 
+			pho.isloose,
+			pho_sf_loose,
 			ak.ones_like(pho.pt)
 		)
 		pho['istight'] = isTightPhoton(pho,self._year)
 		pho['id_sf'] = ak.where(
-			pho.istight, 
-			pho_sf_tight, 
+			pho.istight,
+			pho_sf_tight,
 			pho.id_sf #ak.ones_like(pho.pt)
 		)
 		pho['id_sf_up'] = ak.where(pho.istight, pho_sf_tight_up, ak.where(pho.isloose, pho_sf_loose_up, ak.ones_like(pho.pt)))
@@ -852,14 +863,14 @@ class AnalysisProcessor(processor.ProcessorABC):
 		###
 
 		u = {
-			'sr'	: met,			   
+			'sr'	: met,
 			'wmcr'  : met+leading_mu.T,
 			'wecr'  : met+leading_e.T,
 			'tmcr'  : met+leading_mu.T,
 			'tecr'  : met+leading_e.T,
 			'zmcr'  : met+leading_mu.T+second_mu.T,
 			'zecr'  : met+leading_e.T+second_e.T,
-			'gcr'   : met+leading_pho.T 
+			'gcr'   : met+leading_pho.T
 		}
 
 		Dphi = {
@@ -896,7 +907,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		#Calculating weights
 		###
 		if not isData:
-			
+
 			gen = events.GenPart
 
 			###
@@ -938,14 +949,14 @@ class AnalysisProcessor(processor.ProcessorABC):
 			gen['isTop'] = (abs(gen.pdgId)==6)&gen.hasFlags(['fromHardProcess', 'isLastCopy'])
 			genTops = gen[gen.isTop]
 			nlo = np.ones(len(events), dtype='float')
-			if('TTto' in dataset): 
+			if('TTto' in dataset):
 				nlo = np.sqrt(get_ttbar_weight(genTops[:,0].pt) * get_ttbar_weight(genTops[:,1].pt))
 			genW = gen[gen.hasFlags(['fromHardProcess', 'isFirstCopy', 'isPrompt']) & ((abs(gen.pdgId) == 24))]
 			gen['isW'] = (abs(gen.pdgId)==24)&gen.hasFlags(['fromHardProcess', 'isLastCopy'])
 			gen['isZ'] = (abs(gen.pdgId)==23)&gen.hasFlags(['fromHardProcess', 'isLastCopy'])
 			gen['isA'] = (abs(gen.pdgId)==22) & gen.hasFlags(['isPrompt', 'fromHardProcess', 'isLastCopy']) & (gen.status == 1)
 			#
-			genWs = gen[gen.isW] 
+			genWs = gen[gen.isW]
 			genZs = gen[gen.isZ]
 			genDYs = gen[gen.isZ&(gen.mass>30)]
 			genAs = gen[gen.isA & (gen.pt > 100)]
@@ -954,11 +965,11 @@ class AnalysisProcessor(processor.ProcessorABC):
 			nGenIsoPho = ak.num(GenIsoPho, axis=1)
 			#
 			nlo_ewk = np.ones(len(events), dtype='float')
-			if('WtoLNu' in dataset): 
+			if('WtoLNu' in dataset):
 				nlo_ewk = get_nlo_ewk_weight['w'](ak.max(genWs.pt, axis=1))
-			elif('DY' in dataset): 
+			elif('DY' in dataset):
 				nlo_ewk = get_nlo_ewk_weight['dy'](ak.max(genDYs.pt, axis=1))
-			elif('Zto2Nu' in dataset): 
+			elif('Zto2Nu' in dataset):
 				nlo_ewk = get_nlo_ewk_weight['z'](ak.max(genZs.pt, axis=1))
 			elif('GJ' in dataset):
 				nlo_ewk = get_nlo_ewk_weight['a'](ak.max(genAs.pt, axis=1))
@@ -1048,12 +1059,12 @@ class AnalysisProcessor(processor.ProcessorABC):
 			selection.add("QCD_NoGenIsoPho", (nGenIsoPho==0))
 		else:
 			selection.add("QCD_NoGenIsoPho", np.full(len(events), True))
-		
+
 		if 'GJ_PTG' in dataset:
 			selection.add("GJet_GenIsoPho", (nGenIsoPho>=1))
 		else:
 			selection.add("GJet_GenIsoPho", np.full(len(events), True))
-		
+
 
 		selection.add('iszeroL', (e_nloose==0)&(mu_nloose==0)&(pho_nloose==0))
 		selection.add('isoneM',  (e_nloose==0)&(mu_ntight==1)&(mu_nloose==1)&(pho_nloose==0))
@@ -1213,8 +1224,8 @@ class AnalysisProcessor(processor.ProcessorABC):
 			weights.add('btagSFlight_uncorrelated', one, btag_ratio(btagSFlight_uncorrelatedUp), btag_ratio(btagSFlight_uncorrelatedDown))
 			weights.add('ttagSF', ttagSF, ttagSFUp, ttagSFDown)
 
-			### 
-			# Region masks 
+			###
+			# Region masks
 			###
 			mask_iszeroL = ak.to_numpy((e_nloose==0)&(mu_nloose==0)&(pho_nloose==0))
 			mask_isoneE = ak.to_numpy((e_ntight==1)&(e_nloose==1)&(mu_nloose==0)&(pho_nloose==0))
@@ -1311,7 +1322,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		#	else:
 		#		ar = ak.to_numpy(ak.fill_none(val[cut], np.nan))
 		#		return ar
-				
+
 		def fill(region, systematic):
 			cut = selection.all(*regions[region])
 			sname = 'nominal' if systematic is None else systematic
@@ -1418,7 +1429,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 			systematics = [None] + list(weights.variations)
 		else:
 			systematics = [shift_name]
-			
+
 		for region in regions:
 			if region not in selected_regions: continue
 
@@ -1455,14 +1466,14 @@ class AnalysisProcessor(processor.ProcessorABC):
 				output['cutflow'].fill(region=region,cutname=icut, cutflow=vcut, weight=weights.weight()*jcut)
 
 		scale = 1
-		if self._xsec[dataset]!= -1: 
+		if self._xsec[dataset]!= -1:
 			scale = self._lumi*self._xsec[dataset]
 
 		for key in output:
-			if key=='sumw': 
+			if key=='sumw':
 				continue
 			output[key] *= scale #* skimrate[dataset.split('____')]
-				
+
 		return output
 
 	def postprocess(self, accumulator):

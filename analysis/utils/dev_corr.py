@@ -1347,14 +1347,14 @@ _JER_RHO_MAX = {'2022pre': 60.35, '2022post': 60.71, '2023pre': 52.2, '2023post'
 _JER_ETA_MAX = 5.191
 
 def jer_factor_flat(year, pt, eta, rho, genpt, gendr, var, fat, seed):
-    """JER smearing factor for flat numpy arrays (one entry per jet), hybrid
-    method; var in {'nom','up','down'} selects the JER scale factor s.
+    """JER smearing factor for flat numpy arrays (one entry per jet), hybrid method;
+    var in {'nom','up','down'} selects the JER scale factor s.
       gen-matched (genpt > 0, dR < R/2, |pt-genpt| < 3*sigma*pt):
           1 + (s-1)*(pt-genpt)/pt
       otherwise: 1 + N(0,sigma)*sqrt(max(s^2-1, 0))
-    sigma = relative pt resolution; pt = JEC-corrected pt. The factor is
-    clipped at 0. The random numbers depend only on seed and the number of
-    jets, so 'nom', 'up' and 'down' use the same ones."""
+    sigma = relative pt resolution; pt = JEC-corrected pt. The factor is clipped at 0.
+    The random numbers depend only on seed and the number of jets, so 'nom', 'up' and 'down' use the same ones."""
+
     fname, algo, cone = ('fatJet_jerc', 'AK8PFPuppi', 1.5) if fat else ('jet_jerc', 'AK4PFPuppi', 0.4)
     cset = cset_cache.get('data/JetMETCorr/'+year+'/'+fname+'.json.gz')
     pt, eta, rho, genpt, gendr = (np.asarray(x, dtype=np.float64) for x in (pt, eta, rho, genpt, gendr))

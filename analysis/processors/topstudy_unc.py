@@ -363,9 +363,22 @@ class AnalysisProcessor(processor.ProcessorABC):
 			"""JER factor for `jets` at JEC-corrected `pt`; 1 for data or _skipJER."""
 			if not doJER:
 				return ak.ones_like(pt)
-			gen = jets.matched_gen
-			genpt = ak.fill_none(gen.pt, 0.)
-			gendr = ak.fill_none(jets.delta_r(gen), 99.)
+			if fat:
+				# AK15PuppiJet has no genJetIdx branch in these nanoAODs, so
+				# matched_gen (genJetIdxG) does not exist: match each AK15 jet
+				# to the closest GenJetAK15 in dR instead. The dR < R/2 cut is
+				# applied later in jer_factor_flat.
+				lv = lambda c: ak.zip({'pt': c.pt, 'eta': c.eta, 'phi': c.phi, 'mass': c.mass},
+									  with_name='PtEtaPhiMLorentzVector', behavior=vector.behavior)
+				pairs = ak.cartesian([lv(jets), lv(events.GenJetAK15)], nested=True)
+				dr = pairs['0'].delta_r(pairs['1'])
+				best = ak.argmin(dr, axis=2, keepdims=True)
+				genpt = ak.fill_none(ak.firsts(pairs['1'].pt[best], axis=2), 0.)
+				gendr = ak.fill_none(ak.firsts(dr[best], axis=2), 99.)
+			else:
+				gen = jets.matched_gen
+				genpt = ak.fill_none(gen.pt, 0.)
+				gendr = ak.fill_none(jets.delta_r(gen), 99.)
 			return get_jer_factor(self._year, pt, jets.eta, rho_density, genpt, gendr, var, fat, jer_seed + [15 if fat else 4])
 		
 		################
