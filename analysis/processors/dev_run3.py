@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 import logging
+import gc
 import numpy as np
 import awkward as ak
 import json
@@ -149,6 +150,12 @@ class AnalysisProcessor(processor.ProcessorABC):
 		# False: MC jets (AK15, AK4) get the nominal JER smearing and the
 		# JERUp/JERDown passes run. True: no smearing at all, JES passes only.
 		self._skipJER = False
+		# Memory: process() runs each chunk in slices of at most this many
+		# events (5 passes per slice for MC). The intermediate arrays (GenPart
+		# navigation, PDF weight table, metric tables, weights) scale with the
+		# slice size, and futures runs 8 chunks at once in one condor job.
+		# Lower it if jobs are still held for memory; results do not depend on it.
+		self._max_events = 25000
 		# Jet energy shifts run as extra passes over MC (see process()).
 		# shift name -> (JES var for get_jec_correction / get_fjec_correction,
 		#                JER var for get_jer_factor)
@@ -450,17 +457,24 @@ class AnalysisProcessor(processor.ProcessorABC):
 
 	def process(self, events):
 		isData = not hasattr(events, "genWeight")
-		if isData:
-			# Nominal JEC are already applied in data
-			return self.process_shift(events, None)
-
+		# Data: nominal pass only (nominal JEC are already applied).
 		# MC: nominal pass (all histograms; 'template' for "nominal" + every
 		# weight variation) plus one pass per JES/JER shift ('template' only,
 		# systematic=<shift>, nominal weight). The shifts change jet kinematics,
 		# so the selection is rerun each time.
-		return processor.accumulate(
-			self.process_shift(events, shift) for shift in (None,) + tuple(self._jet_shifts)
-		)
+		shifts = (None,) if isData else (None,) + tuple(self._jet_shifts)
+		if len(events) <= self._max_events and len(shifts) == 1:
+			return self.process_shift(events, None)
+
+		def passes():
+			# Slice the chunk to cap peak memory; free each pass's arrays
+			# before the next one starts.
+			for start in range(0, max(len(events), 1), self._max_events):
+				sub = events[start:start + self._max_events]
+				for shift in shifts:
+					yield self.process_shift(sub, shift)
+					gc.collect()
+		return processor.accumulate(passes())
 
 
 
@@ -507,7 +521,7 @@ class AnalysisProcessor(processor.ProcessorABC):
 		## Initialize selection, weights and output histogram
 		################
 		selection = PackedSelection(dtype="uint64")
-		weights = Weights(len(events), storeIndividual=True)
+		weights = Weights(len(events), storeIndividual=False)
 		output = self.make_output()
 
 
