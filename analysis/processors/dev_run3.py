@@ -246,16 +246,6 @@ class AnalysisProcessor(processor.ProcessorABC):
 				hist.axis.Regular(15,0,1, name='TvsQCD', label='TvsQCD'),
 				storage=hist.storage.Weight(),
 			),
-			'probT': hist.Hist(
-				hist.axis.StrCategory([], name='region', growth=True),
-				hist.axis.Regular(15,0,1, name='probT', label='probT'),
-				storage=hist.storage.Weight(),
-			),
-			'probQCD': hist.Hist(
-				hist.axis.StrCategory([], name='region', growth=True),
-				hist.axis.Regular(15,0,1, name='probQCD', label='probQCD'),
-				storage=hist.storage.Weight(),
-			),
 			'mindphirecoil': hist.Hist(
 				hist.axis.StrCategory([], name='region', growth=True),
 				hist.axis.Regular(30,0,3.5, name='mindphirecoil', label='Min |dPhi(Recoil,AK4s)|'),
@@ -429,14 +419,6 @@ class AnalysisProcessor(processor.ProcessorABC):
 			'genWpt': hist.Hist(
 				hist.axis.StrCategory([], name='region', growth=True),
 				hist.axis.Regular(50,0,1000, name='genWpt', label='gen W $p_{T}$'),
-				storage=hist.storage.Weight(),
-			),
-			'fjpt_cat': hist.Hist(
-				hist.axis.StrCategory([], name='region', growth=True),
-				hist.axis.Variable([250, 325, 400, 600, 2000], name='fjpt', label='AK15 Leading Jet $p_{T}$', flow=True),
-				hist.axis.Variable([0, self._TvsQCDwp[self._year], 1], name='TvsQCD', label='TvsQCD', flow=False),
-				hist.axis.Integer(0,10, name='n_qinfj', label='Number of q from top in AK15 Jet'),
-				hist.axis.Integer(0,10, name='n_binfj', label='Number of b flavor in AK15 Jet'),
 				storage=hist.storage.Weight(),
 			),
 			'njets': hist.Hist(
@@ -1419,14 +1401,6 @@ class AnalysisProcessor(processor.ProcessorABC):
 						genWpt=normalize(ak.firsts(genW.pt), cut),
 						weight=weight
 					)
-					output['fjpt_cat'].fill(
-						  region=region,
-						  fjpt=normalize(leading_fj.pt, cut),
-						  TvsQCD=normalize(leading_fj.TvsQCD, cut),
-						  n_qinfj=normalize(n_qinfj, cut,fillvalue=-1),
-						  n_binfj=normalize(n_binfj, cut,fillvalue=-1),
-						  weight=weight
-					)
 				output['ut'].fill(
 					  region=region,
 					  ut=normalize(u[region].r, cut),
@@ -1437,16 +1411,6 @@ class AnalysisProcessor(processor.ProcessorABC):
 				output['TvsQCD'].fill(
 					  region=region,
 					  TvsQCD=normalize(leading_fj.TvsQCD, cut),
-					  weight=weight
-				)
-				output['probT'].fill(
-					  region=region,
-					  probT=normalize(leading_fj.probT, cut),
-					  weight=weight
-				)
-				output['probQCD'].fill(
-					  region=region,
-					  probQCD=normalize(leading_fj.probQCD, cut),
 					  weight=weight
 				)
 
