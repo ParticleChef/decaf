@@ -220,6 +220,10 @@ class AnalysisProcessor(processor.ProcessorABC):
 
 		self.make_output = lambda: {
 			'sumw': 0.,
+			# sum of genWeight (x theory variation), all events; scaled like the histograms,
+			# so after macros/scale.py: total yield per process, nominal and varied
+			'sumw_nominal': 0.,
+			**{'sumw_'+n+d: 0. for n in ('ISR', 'FSR', 'QCDscale', 'PDF', 'alphaS') for d in ('Up', 'Down')},
 			'cutflow': hist.Hist(
 				hist.axis.StrCategory([], name='region', growth=True),
 				hist.axis.StrCategory([], name='cutname', growth=True),
@@ -1220,6 +1224,14 @@ class AnalysisProcessor(processor.ProcessorABC):
 			(pdf_up, pdf_down), (as_up, as_down) = get_pdf_weights(events)
 			weights.add('PDF', one, pdf_up, pdf_down)
 			weights.add('alphaS', one, as_up, as_down)
+			if shift_name is None:
+				gw = np.asarray(ak.to_numpy(events.genWeight), dtype=np.float64)
+				output['sumw_nominal'] = np.sum(gw)
+				for n, (up, down) in {'ISR': (isr_up, isr_down), 'FSR': (fsr_up, fsr_down),
+				                      'QCDscale': (scale_up, scale_down), 'PDF': (pdf_up, pdf_down),
+				                      'alphaS': (as_up, as_down)}.items():
+					output['sumw_'+n+'Up'] = np.sum(gw*up)
+					output['sumw_'+n+'Down'] = np.sum(gw*down)
 			weights.add('btagSF',btagSF)
 			# b-tag variations as ratios to the nominal btagSF. btag_weight()
 			# returns btagSF = 0 when an untagged jet has SF*eff >= 1; a plain
