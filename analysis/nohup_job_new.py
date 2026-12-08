@@ -9,7 +9,11 @@ parser.add_option('-p', '--processor', help='processor', dest='processor')
 parser.add_option('-m', '--metadata', help='metadata', dest='metadata')
 parser.add_option('-d', '--dataset', help='dataset', dest='dataset')
 parser.add_option('-w', '--workers', help='Number of workers to use for multi-worker executors (e.g. futures or condor)', dest='workers', type=int, default=1)
+parser.add_option('-s', '--script', help='script to launch: run or run_prefetch (default: run)', dest='script', type='choice', choices=['run', 'run_prefetch'], default='run')
 (options, args) = parser.parse_args()
+
+# count running jobs of the selected script (top-level nohup processes only)
+count_cmd = r"ps -eo ppid=,args= | awk '$1==1 && $0 ~ /python3 " + options.script + r"\.py/ {c++} END{print c+0}'"
 
 start_time = time.time()
 
@@ -22,18 +26,19 @@ for dataset, info in samplefiles.items():
     # check players in lane
     #print('total samples: '+str(total_samples))
     sleep_time = 10
-    stream = os.popen(r"ps -eo ppid=,args= | awk '$1==1 && $0 ~ /python3 run\.py/ {c++} END{print c+0}'")
-    if int(stream.read()) < 50:
+    stream = os.popen(count_cmd)
+    if int(stream.read()) < 40:
         # nohup job
         #print('ds')
-        os.system('nohup python3 run.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
+        #os.system('nohup python3 run.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
+        os.system('nohup python3 '+options.script+'.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
         idx += 1
         i = 0
         time.sleep(1)
         continue
     else:
         while True:
-            stream = os.popen(r"ps -eo ppid=,args= | awk '$1==1 && $0 ~ /python3 run\.py/ {c++} END{print c+0}'")
+            stream = os.popen(count_cmd)
             print('----------------------------------------------------------')
             print('now "'+str(stream.read())+'"       players in lane')
             print('total '+str(idx)+' jobs are submitted')
@@ -42,10 +47,11 @@ for dataset, info in samplefiles.items():
             time.sleep(sleep_time)
             i += 1
             time.sleep(sleep_time)
-            stream = os.popen(r"ps -eo ppid=,args= | awk '$1==1 && $0 ~ /python3 run\.py/ {c++} END{print c+0}'")
-            if int(stream.read()) < 50:
+            stream = os.popen(count_cmd)
+            if int(stream.read()) < 40:
                 break
-        os.system('nohup python3 run.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
+        #os.system('nohup python3 run.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
+        os.system('nohup python3 '+options.script+'.py -p '+options.processor+' -m '+options.metadata+' -d '+dataset+' -w '+str(options.workers)+' > log/'+dataset+'.log &')
         idx += 1
         i = 0
         time.sleep(1)
@@ -62,7 +68,7 @@ while True:
         stream = os.popen("ls -lh hists/"+options.processor+"| grep .futures |wc -l")
     print('----------------------------------------------------------')
     print('For now "'+str(stream.read())+'"       players has finished')
-    stream = os.popen(r"ps -eo ppid=,args= | awk '$1==1 && $0 ~ /python3 run\.py/ {c++} END{print c+0}'")
+    stream = os.popen(count_cmd)
     print('Still '+str(int(stream.read())/2)+' jobs are running')
     print('sleeping for '+str(sleep_time*i)+' seconds...')
     print('----------------------------------------------------------')
