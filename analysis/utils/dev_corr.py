@@ -1256,10 +1256,10 @@ class TopTagCorrector:
     def __init__(self, year):
         self._year = year
         yearmap = {
-            '2022pre' : '2022preEE',
-            '2022post': '2022postEE',
-            '2023pre' : '2023preBPix',
-            '2023post': '2023postBPix',
+            '2022pre' : '2022',
+            '2022post': '2022',
+            '2023pre' : '2023',
+            '2023post': '2023',
         }
 
         # SF and MC efficiency per truth jet class ("top"/"b"/"qcd"), see toptag/README.md

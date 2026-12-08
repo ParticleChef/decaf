@@ -1195,7 +1195,10 @@ class AnalysisProcessor(processor.ProcessorABC):
 			# top-pT reweighting: up = applied twice, down = not applied
 			# (nlo = 1 for non-ttbar samples, so no effect there)
 			nlo_nom = finite_or(ak.to_numpy(nlo) if not isinstance(nlo, np.ndarray) else nlo, 1.)
-			weights.add('topptreweighting', nlo_nom, nlo_nom**2, one)
+			# fresh array: coffea Weights divides weightUp/weightDown in place
+			# by the nominal, so passing the shared `one` here would turn it
+			# into 1/nlo and corrupt every later weights.add(..., one, ...)
+			weights.add('topptreweighting', nlo_nom, nlo_nom**2, np.ones(nev))
 			# parton shower, muR/muF scale envelope, PDF and alpha_S (relative
 			# weights; 1 where the sample has no such branch)
 			(isr_up, isr_down), (fsr_up, fsr_down) = get_ps_weights(events)
