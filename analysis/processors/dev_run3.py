@@ -629,18 +629,21 @@ class AnalysisProcessor(processor.ProcessorABC):
 		dimu_mass = dimu.mass
 
 		e = events.Electron
-		sf_below20, sf_below20_up, sf_below20_down = get_ele_reco_sf_below20(self._year, abs(e.eta), e.pt, e.phi)
-		sf_20to75,  sf_20to75_up,  sf_20to75_down  = get_ele_reco_sf_20to75( self._year, abs(e.eta), e.pt, e.phi)
-		sf_Above75, sf_Above75_up, sf_Above75_down = get_ele_reco_sf_Above75(self._year, abs(e.eta), e.pt, e.phi)
+		# EGM SF tables are binned in signed eta (2023 also phi, for the BPix hole):
+		# use the signed supercluster eta, as in ids.py. Out-of-range eta is clamped.
+		e_sceta = e.eta + e.deltaEtaSC
+		sf_below20, sf_below20_up, sf_below20_down = get_ele_reco_sf_below20(self._year, e_sceta, e.pt, e.phi)
+		sf_20to75,  sf_20to75_up,  sf_20to75_down  = get_ele_reco_sf_20to75( self._year, e_sceta, e.pt, e.phi)
+		sf_Above75, sf_Above75_up, sf_Above75_down = get_ele_reco_sf_Above75(self._year, e_sceta, e.pt, e.phi)
 		e['reco_sf'] = ak.where(
 			e.pt < 20,
 			sf_below20,
 			ak.where(e.pt < 75, sf_20to75, sf_Above75)
 		)
-		sf_loose, sf_loose_up, sf_loose_down = get_ele_loose_id_sf(self._year, abs(e.eta), e.pt, e.phi)
-		sf_tight, sf_tight_up, sf_tight_down = get_ele_tight_id_sf(self._year, abs(e.eta), e.pt, e.phi)
-		eleHlt_loose, eleHlt_loose_up, eleHlt_loose_down = get_ele_trig_weight(self._year, abs(e.eta), e.pt, "Loose")
-		eleHlt_tight, eleHlt_tight_up, eleHlt_tight_down = get_ele_trig_weight(self._year, abs(e.eta), e.pt, "Tight")
+		sf_loose, sf_loose_up, sf_loose_down = get_ele_loose_id_sf(self._year, e_sceta, e.pt, e.phi)
+		sf_tight, sf_tight_up, sf_tight_down = get_ele_tight_id_sf(self._year, e_sceta, e.pt, e.phi)
+		eleHlt_loose, eleHlt_loose_up, eleHlt_loose_down = get_ele_trig_weight(self._year, e_sceta, e.pt, "Loose")
+		eleHlt_tight, eleHlt_tight_up, eleHlt_tight_down = get_ele_trig_weight(self._year, e_sceta, e.pt, "Tight")
 		e['isloose'] = isLooseElectron(e,self._year)
 		e['id_sf'] = ak.where(
 			e.isloose,
@@ -675,8 +678,8 @@ class AnalysisProcessor(processor.ProcessorABC):
 			e['hlt_sf_'+v] = ak.where(e.istight, hlt_t, ak.where(e.isloose, hlt_l, ak.ones_like(e.pt)))
 		## Per-electron HLT efficiency in data / MC (same Loose/Tight choice as hlt_sf),
 		## for the 2-electron trigger SF. 0 below 25 GeV, where Ele30 cannot fire.
-		eleEffD_loose, _, _, eleEffM_loose, _, _ = get_ele_trig_eff(self._year, abs(e.eta), e.pt, "Loose")
-		eleEffD_tight, _, _, eleEffM_tight, _, _ = get_ele_trig_eff(self._year, abs(e.eta), e.pt, "Tight")
+		eleEffD_loose, _, _, eleEffM_loose, _, _ = get_ele_trig_eff(self._year, e_sceta, e.pt, "Loose")
+		eleEffD_tight, _, _, eleEffM_tight, _, _ = get_ele_trig_eff(self._year, e_sceta, e.pt, "Tight")
 		e['hlt_eff_data'] = ak.where(
 			e.istight,
 			eleEffD_tight,
@@ -713,8 +716,8 @@ class AnalysisProcessor(processor.ProcessorABC):
 		diele_mass = diele.mass
 
 		pho = events.Photon
-		pho_sf_loose, pho_sf_loose_up, pho_sf_loose_down = get_photon_id_sf(self._year, 'Loose', abs(pho.eta), pho.pt, pho.phi)
-		pho_sf_tight, pho_sf_tight_up, pho_sf_tight_down = get_photon_id_sf(self._year, 'Tight', abs(pho.eta), pho.pt, pho.phi)
+		pho_sf_loose, pho_sf_loose_up, pho_sf_loose_down = get_photon_id_sf(self._year, 'Loose', pho.eta, pho.pt, pho.phi)
+		pho_sf_tight, pho_sf_tight_up, pho_sf_tight_down = get_photon_id_sf(self._year, 'Tight', pho.eta, pho.pt, pho.phi)
 		pho['isloose'] = isLoosePhoton(pho,self._year)
 		pho['id_sf'] = ak.where(
 			pho.isloose,
